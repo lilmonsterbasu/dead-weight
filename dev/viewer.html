@@ -1,0 +1,52 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Dead Weight model viewer</title>
+<style>html,body{margin:0;background:#0b2a3a;overflow:hidden}canvas{display:block}#err{position:fixed;left:8px;top:8px;right:8px;color:#fff;background:#b00020;font:14px/1.4 monospace;white-space:pre-wrap;padding:6px;display:none}</style>
+</head><body><canvas id="v"></canvas><div id="err"></div>
+<script>
+/* Model viewer for Dead Weight. Open it in headless Chrome to get a picture of one model:
+     viewer.html?js=diver&m=diver                    four views of DW.models.diver()
+     &a=[...]      JSON array of arguments passed to the model function
+     &s={...}      JSON state passed to update(t, s)
+     &t=1.5        animation time passed to update
+     &cam=quad|three|side|front|top|game   (quad = all four in one picture; game = the real game camera, for scenery strips)
+     &x=600        with cam=game, slide the scenery left by this many units
+     &floor=0      hide the sand floor      &w=1280&h=720   picture size
+   js= takes a comma list of files from ../js (without .js); kit.js is always loaded first. */
+const Q = new URLSearchParams(location.search);
+function fail(m) { const e = document.getElementById('err'); e.style.display = 'block'; e.textContent += m + '\n'; }
+window.addEventListener('error', e => fail('ERROR ' + e.message + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno));
+function load(list, done) { if (!list.length) return done(); const s = document.createElement('script'); s.src = list[0]; s.onload = () => load(list.slice(1), done); s.onerror = () => { fail('could not load ' + list[0]); load(list.slice(1), done); }; document.head.appendChild(s); }
+load(['../lib/three.min.js', '../js/kit.js'].concat((Q.get('js') || '').split(',').filter(Boolean).map(f => '../js/' + f + '.js')), run);
+function run() {
+  const K = DW.K, W = +(Q.get('w') || 1280), H = +(Q.get('h') || 720), cv = document.getElementById('v'); cv.width = W; cv.height = H;
+  const R = K.renderer(cv); R.setSize(W, H, false); R.setScissorTest(true);
+  const scene = new THREE.Scene(); scene.background = new THREE.Color(0x2aa9c2);
+  const name = Q.get('m'), mode = Q.get('cam') || 'quad', fn = DW.models[name];
+  if (!fn) return fail('DW.models.' + name + ' is not defined. Defined: ' + Object.keys(DW.models).join(', '));
+  let made; try { made = fn.apply(null, JSON.parse(Q.get('a') || '[]')); } catch (e) { return fail('build failed: ' + (e.stack || e)); }
+  const obj = made && made.isObject3D ? made : made.group;
+  try { if (made.update) made.update(+(Q.get('t') || 0), JSON.parse(Q.get('s') || '{}')); } catch (e) { fail('update failed: ' + (e.stack || e)); }
+  scene.add(obj);
+  /* water-coloured backdrop */
+  const bg = new THREE.Mesh(new THREE.PlaneGeometry(30000, 30000), new THREE.MeshBasicMaterial({ color: 0x2aa9c2, fog: false }));
+  if (mode === 'game') {
+    obj.position.x -= +(Q.get('x') || 0);
+    const cam = K.gameCamera(); K.stage(scene, 480, -300, 700); K.fog(scene, cam);
+    bg.position.set(480, -300, -2200); scene.add(bg);
+    if (Q.get('floor') !== '0') { const f = K.mesh(new THREE.PlaneGeometry(6000, 3000), K.PAL.sand, 480, -K.FLOOR, -900); f.rotation.x = -Math.PI / 2; f.castShadow = false; scene.add(f); }
+    const surf = new THREE.Mesh(new THREE.PlaneGeometry(6000, 3000), new THREE.MeshBasicMaterial({ color: 0x9cf3f0, transparent: true, opacity: .35, side: THREE.DoubleSide, fog: false })); surf.rotation.x = -Math.PI / 2; surf.position.set(480, -K.SURF, -900); scene.add(surf);
+    R.setViewport(0, 0, W, H); R.setScissor(0, 0, W, H); R.render(scene, cam); return;
+  }
+  const box = new THREE.Box3().setFromObject(obj), c = box.getCenter(new THREE.Vector3()), sz = box.getSize(new THREE.Vector3()), r = Math.max(sz.x, sz.y, sz.z) * .5 + 1;
+  K.stage(scene, c.x, c.y, r * 2.2);
+  if (Q.get('floor') !== '0') { const f = K.mesh(new THREE.PlaneGeometry(r * 30, r * 30), K.PAL.sand, c.x, box.min.y - r * .25, c.z); f.rotation.x = -Math.PI / 2; f.castShadow = false; scene.add(f); }
+  bg.position.set(c.x, c.y, c.z - r * 9); scene.add(bg);
+  const views = { three: [.85, .5, 1.25], side: [0, .08, 1], front: [1, .12, .001], top: [.001, 1, .35] };
+  function shot(v, x, y, w, h) {
+    const cam = new THREE.PerspectiveCamera(26, w / h, r * .1, r * 60), d = new THREE.Vector3(v[0], v[1], v[2]).normalize().multiplyScalar(r * 4.6);
+    cam.position.copy(c).add(d); cam.lookAt(c); R.setViewport(x, y, w, h); R.setScissor(x, y, w, h); R.render(scene, cam);
+  }
+  if (mode === 'quad') { shot(views.three, 0, H / 2, W / 2, H / 2); shot(views.side, W / 2, H / 2, W / 2, H / 2); shot(views.front, 0, 0, W / 2, H / 2); shot(views.top, W / 2, 0, W / 2, H / 2); }
+  else shot(views[mode] || views.three, 0, 0, W, H);
+}
+</script></body></html>
